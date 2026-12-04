@@ -1,0 +1,34 @@
+# Headset-Wachhalter
+
+Portable Windows-App für das **ASUS TUF Gaming H1 Wireless**. Die App misst nur den Wiedergabepegel des passenden ASUS-Ausgangs, nimmt nichts auf und ändert die Windows-Lautstärke nicht. Andere Headsets werden derzeit nicht unterstützt.
+
+## Download und Start
+
+1. [Headset-Wachhalter.exe herunterladen](https://github.com/OG-KrizNice/Headset-Wachhalter-Codex/releases/latest/download/Headset-Wachhalter.exe) und in einem festen Ordner speichern.
+2. Die EXE öffnen. Bei Bedarf mit **Ton testen** die Dauer und den Pegel prüfen.
+3. **Start** anklicken oder **Überwachung beim Öffnen starten** einschalten. **Mit Windows starten** ist davon unabhängig und öffnet die App erst bei der Windows-Anmeldung.
+
+### Modi
+
+- **Bei Stille · begrenzt verlängern:** Standardmäßig nach 4:45 Minuten Stille einmal einen kurzen Ton abspielen, danach 5:15 Minuten ohne weitere Töne herunterzählen. Mit **Töne pro Stillephase** (1 bis 10) und **Abstand zwischen Tönen** lassen sich weitere Signale einstellen. Der Abstand zählt von Tonstart zu Tonstart. Erkannter PC-Ton verwirft den bisherigen Ablauf; erst bei neuer Stille beginnt die Wartezeit von vorn.
+- **Dauerbetrieb:** Beim Start ein Signal abspielen und dann im gewählten Abstand wiederholen, bis du stoppst.
+
+Die Tondauer ist von 0,5 bis 30 Sekunden in 0,5-Sekunden-Schritten einstellbar. Ob ein kurzer oder leiser Ton den Energiespar-Timer tatsächlich zurücksetzt, hängt vom Headset ab. Die App schaltet das Headset nicht selbst aus und kann es nach der Abschaltung nicht einschalten.
+
+### Updates
+
+**Auf Updates prüfen** fragt auf Klick den aktuellen stabilen GitHub-Release ab. Bei einer neueren Version öffnet die App den EXE-Download nach deiner Bestätigung im Browser. Beende danach die App und ersetze die alte EXE am selben Ort. Die App installiert und startet keine Downloads automatisch. Bei einem Wechsel von der alten Version 3 auf die erste öffentliche Version **Mit Windows starten** in der neuen App erneut anhaken, falls die vorhandene Verknüpfung noch auf Version 3 zeigt. Dabei wird dieselbe Verknüpfung aktualisiert, keine zweite hinzugefügt.
+
+### Selbst bauen
+
+Auf Windows mit .NET Framework 4.8:
+
+```powershell
+.\build.ps1
+```
+
+Die portable EXE liegt danach unter `dist\Headset-Wachhalter.exe`. Der Selbsttest prüft Countdown, Wiederholungen und die Versionsauswertung; der optionale `--ui-check` prüft Einstellungen und verwendet einen temporären Autostart-Testordner.
+
+## English summary
+
+Portable Windows keep-alive for the **ASUS TUF Gaming H1 Wireless** only. The app either plays a limited number of configurable tones in response to silence or plays them at a fixed interval. It does not record audio. Two independent options control Windows login launch and automatic monitoring. The manual GitHub update check offers a download; close the app and replace the old EXE to install an update.
