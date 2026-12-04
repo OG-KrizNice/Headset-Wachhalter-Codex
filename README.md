@@ -15,6 +15,10 @@ Portable Windows-App für das **ASUS TUF Gaming H1 Wireless**. Die App misst nur
 
 Die Tondauer ist von 0,5 bis 30 Sekunden in 0,5-Sekunden-Schritten einstellbar. Ob ein kurzer oder leiser Ton den Energiespar-Timer tatsächlich zurücksetzt, hängt vom Headset ab. Die App schaltet das Headset nicht selbst aus und kann es nach der Abschaltung nicht einschalten.
 
+### Windows-Infobereich
+
+Mit **In den Infobereich minimieren** verschwindet das Fenster beim Minimieren aus der Taskleiste. Die Überwachung läuft weiter. Doppelklick auf das Headset-Symbol oder Rechtsklick und **Fenster anzeigen** holt es zurück. Das Symbol kann hinter dem Pfeil **^** neben der Uhr stehen. Das Fenster-X und **Beenden** im Symbolmenü beenden die App wie gewohnt.
+
 ### Updates
 
 **Auf Updates prüfen** fragt auf Klick den aktuellen stabilen GitHub-Release ab. Bei einer neueren Version öffnet die App den EXE-Download nach deiner Bestätigung im Browser. Beende danach die App und ersetze die alte EXE am selben Ort. Die App installiert und startet keine Downloads automatisch. Bei einem Wechsel von der alten Version 3 auf die erste öffentliche Version **Mit Windows starten** in der neuen App erneut anhaken, falls die vorhandene Verknüpfung noch auf Version 3 zeigt. Dabei wird dieselbe Verknüpfung aktualisiert, keine zweite hinzugefügt.

@@ -112,6 +112,12 @@ internal sealed class MainForm : Form
     readonly NumericUpDown min=Number(0,60,4), sec=Number(0,59,45), length=Number(0.5m,30,10), level=Number(0.03m,3,1.83m);
     readonly NumericUpDown repeatMin=Number(0,60,4), repeatSec=Number(0,59,45), signals=Number(1,10,1);
     readonly Button update=new Button();
+    readonly CheckBox minimizeToTray=new CheckBox();
+    readonly NotifyIcon tray=new NotifyIcon();
+    readonly ContextMenuStrip trayMenu=new ContextMenuStrip();
+    readonly ToolStripMenuItem trayOpen=new ToolStripMenuItem("Fenster anzeigen");
+    readonly ToolStripMenuItem trayExit=new ToolStripMenuItem("Beenden");
+    bool inTray;
     readonly CheckBox windowsStart=new CheckBox(), runOnOpen=new CheckBox();
     readonly string settingsPath, startupPath;
     bool restoringStartup;
@@ -138,7 +144,7 @@ internal sealed class MainForm : Form
         Text="Headset-Wachhalter "+Updates.Current;
         Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
-        ClientSize=new Size(595,589);
+        ClientSize=new Size(595,622);
         FormBorderStyle=FormBorderStyle.FixedSingle;
         StartPosition=FormStartPosition.CenterScreen;
         MaximizeBox=false;
@@ -171,12 +177,22 @@ internal sealed class MainForm : Form
         runOnOpen.Text="\u00dcberwachung beim \u00d6ffnen starten";
         Put(windowsStart,24,333,511,28);
         Put(runOnOpen,24,362,511,28);
-        Button(start,"Start",24,407,100);Button(stop,"Stopp",133,407,100);Button(test,"Ton testen",245,407,130);
-        Button(update,"Auf Updates pr\u00fcfen",390,407,175);
+        minimizeToTray.Text="In den Infobereich minimieren";
+        Put(minimizeToTray,24,391,540,28);
+        tray.Icon=Icon;
+        tray.Text="Headset-Wachhalter";
+        trayMenu.Items.AddRange(new ToolStripItem[]{trayOpen,trayExit});
+        tray.ContextMenuStrip=trayMenu;
+        trayOpen.Click+=(s,e)=>RestoreFromTray();
+        trayExit.Click+=(s,e)=>Close();
+        tray.MouseDoubleClick+=(s,e)=>{if(e.Button==MouseButtons.Left)RestoreFromTray();};
+        Resize+=(s,e)=>MinimizeToTrayIfRequested();
+        Button(start,"Start",24,439,100);Button(stop,"Stopp",133,439,100);Button(test,"Ton testen",245,439,130);
+        Button(update,"Auf Updates pr\u00fcfen",390,439,175);
         update.Click+=(s,e)=>CheckForUpdate();
         start.BackColor=Color.FromArgb(26,104,75);start.ForeColor=Color.White;start.FlatStyle=FlatStyle.Flat;start.FlatAppearance.BorderSize=0;
-        Put(next,24,457,545,28);next.Font=new Font("Segoe UI",10,FontStyle.Bold);
-        Put(state,24,492,545,75);
+        Put(next,24,490,545,28);next.Font=new Font("Segoe UI",10,FontStyle.Bold);
+        Put(state,24,525,545,75);
         mode.SelectedIndexChanged+=(s,e)=>RefreshStatus();
         signals.ValueChanged+=(s,e)=>RefreshStatus();
         LoadSettings();
@@ -188,14 +204,49 @@ internal sealed class MainForm : Form
         catch {note="Windows-Autostart konnte nicht gelesen werden.";}
         windowsStart.CheckedChanged+=(s,e)=>ChangeStartup();
         runOnOpen.CheckedChanged+=(s,e)=>{SaveSettings();RefreshStatus();};
+        minimizeToTray.CheckedChanged+=(s,e)=>SaveSettings();
         Shown+=(s,e)=>{if(runOnOpen.Checked)Start();};
 
         start.Click+=(s,e)=>Start();stop.Click+=(s,e)=>Stop("Gestoppt.");
         test.Click+=(s,e)=>{if(!running)Pulse();};
         timer.Interval=100;timer.Tick+=(s,e)=>Tick();
         FormClosing+=(s,e)=>{timer.Stop();if(active!=null)active.Cancel();CloseMeter();SaveSettings();};
-        FormClosed+=(s,e)=>timer.Dispose();
+        FormClosed+=(s,e)=>tray.Visible=false;
         RefreshStatus();timer.Start();
+    }
+    void MinimizeToTrayIfRequested()
+    {
+        if(inTray || !Visible || !minimizeToTray.Checked || WindowState!=FormWindowState.Minimized)return;
+        inTray=true;
+        tray.Visible=true;
+        UpdateTrayText();
+        Hide();
+        ShowInTaskbar=false;
+    }
+    void RestoreFromTray()
+    {
+        if(!inTray)return;
+        ShowInTaskbar=true;
+        Show();
+        WindowState=FormWindowState.Normal;
+        inTray=false;
+        tray.Visible=false;
+        Activate();
+    }
+    void UpdateTrayText()
+    {
+        string label=running?"Headset-Wachhalter: aktiv":"Headset-Wachhalter: gestoppt";
+        if(tray.Text!=label)tray.Text=label;
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if(disposing){
+            timer.Dispose();
+            tray.Dispose();
+            trayMenu.Dispose();
+            CloseMeter();
+        }
+        base.Dispose(disposing);
     }
     void LoadSettings()
     {
@@ -204,15 +255,16 @@ internal sealed class MainForm : Form
             if(!File.Exists(source) && source==Options.SettingsPath)source=Options.LegacySettingsPath;
             if(!File.Exists(source))return;
             string[] lines=File.ReadAllLines(source);
-            if(lines.Length!=6 && lines.Length!=9)return;
+            if(lines.Length!=6 && lines.Length<9)return;
             decimal duration;
             if(decimal.TryParse(lines[3],NumberStyles.Number,CultureInfo.InvariantCulture,out duration) &&
                duration>=length.Minimum && duration<=length.Maximum)length.Value=Half(duration);
             ReadNumber(lines[1],min);ReadNumber(lines[2],sec);ReadNumber(lines[4],level);
             mode.SelectedIndex=lines[0]=="1"?1:0;
             runOnOpen.Checked=lines[5]=="1";
-            if(lines.Length==9){ReadNumber(lines[6],repeatMin);ReadNumber(lines[7],repeatSec);ReadNumber(lines[8],signals);}
+            if(lines.Length>=9){ReadNumber(lines[6],repeatMin);ReadNumber(lines[7],repeatSec);ReadNumber(lines[8],signals);}
             else {repeatMin.Value=min.Value;repeatSec.Value=sec.Value;}
+            if(lines.Length>=10)minimizeToTray.Checked=lines[9]=="1";
         } catch {note="Gespeicherte Einstellungen konnten nicht geladen werden.";}
     }
     static decimal Half(decimal n){return Math.Round(n*2,0,MidpointRounding.AwayFromZero)/2;}
@@ -229,7 +281,7 @@ internal sealed class MainForm : Form
             var inv=CultureInfo.InvariantCulture;
             File.WriteAllLines(settingsPath,new[]{mode.SelectedIndex.ToString(inv),min.Value.ToString(inv),
                 sec.Value.ToString(inv),length.Value.ToString(inv),level.Value.ToString(inv),runOnOpen.Checked?"1":"0",
-                repeatMin.Value.ToString(inv),repeatSec.Value.ToString(inv),signals.Value.ToString(inv)});
+                repeatMin.Value.ToString(inv),repeatSec.Value.ToString(inv),signals.Value.ToString(inv),minimizeToTray.Checked?"1":"0"});
         } catch {note="Einstellungen konnten nicht gespeichert werden.";RefreshStatus();}
     }
     void ChangeStartup()
@@ -273,10 +325,31 @@ internal sealed class MainForm : Form
                 if(File.Exists(link) || !f.runOnOpen.Checked)return 25;
                 f.Show();Application.DoEvents();
                 if(!f.running || f.active!=null)return 26;
-                f.Close();
+                f.WindowState=FormWindowState.Minimized;Application.DoEvents();
+                if(!f.Visible || !f.ShowInTaskbar || f.tray.Visible || f.inTray)return 33;
+                f.WindowState=FormWindowState.Normal;Application.DoEvents();
+                f.minimizeToTray.Checked=true;
+                var currentMeter=f.meter;
+                f.WindowState=FormWindowState.Minimized;Application.DoEvents();
+                if(f.Visible || f.ShowInTaskbar || !f.tray.Visible || !f.inTray || !f.running)return 34;
+                bool ticked=false;
+                f.timer.Tick+=(s,e)=>ticked=true;
+                var wait=Stopwatch.StartNew();
+                while(!ticked && wait.ElapsedMilliseconds<2000){Thread.Sleep(10);Application.DoEvents();}
+                if(!ticked)return 35;
+                if(!f.running || f.meter!=currentMeter || f.tray.Text!="Headset-Wachhalter: aktiv")return 38;
+                f.RestoreFromTray();Application.DoEvents();
+                if(!f.Visible)return 40;
+                if(!f.ShowInTaskbar)return 41;
+                if(f.tray.Visible || f.inTray)return 42;
+                if(f.WindowState!=FormWindowState.Normal)return 36;
+                if(!f.running)return 43;
+                f.WindowState=FormWindowState.Minimized;Application.DoEvents();
+                f.trayMenu.Show(new Point(30,30));f.trayExit.PerformClick();Application.DoEvents();
+                if(!f.IsDisposed || f.Visible || f.tray.Visible || f.meter!=null)return 37;
             }
             using(var f=new MainForm(settings,link)) {
-                if(f.windowsStart.Checked || !f.runOnOpen.Checked)return 27;
+                if(f.windowsStart.Checked || !f.runOnOpen.Checked || !f.minimizeToTray.Checked)return 27;
                 f.runOnOpen.Checked=false;
             }
             using(var f=new MainForm(settings,link)) {
@@ -359,6 +432,7 @@ internal sealed class MainForm : Form
             default:next.Text="Fertig · warte auf neuen Ton";break;
         }
         state.Text=note;
+        if(inTray)UpdateTrayText();
     }
     async void CheckForUpdate()
     {
