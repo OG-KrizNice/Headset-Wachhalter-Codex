@@ -143,7 +143,7 @@ internal sealed class MainForm : Form
         StartPosition=FormStartPosition.CenterScreen;
         MaximizeBox=false;
         BackColor=Color.FromArgb(245,248,247); ForeColor=Color.FromArgb(23,43,37);
-        Icon=SystemIcons.Information;
+        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Information;
         var heading=Label("Headset-Wachhalter",24,15,510,37);
         heading.Font=new Font("Segoe UI",19,FontStyle.Bold);
         Label("Ausgabe: ASUS TUF Gaming H1 Wireless",24,58,510,26);
@@ -250,6 +250,10 @@ internal sealed class MainForm : Form
         Directory.CreateDirectory(dir);
         try {
             using(var f=new MainForm(settings,link)) {
+                using(var bitmap=f.Icon.ToBitmap()){
+                    var color=bitmap.GetPixel(bitmap.Width/2,bitmap.Height/2);
+                    if(color.A!=255 || color.G<52 || color.G>99 || color.R>30 || color.B<44 || color.B>80)return 32;
+                }
                 if(f.windowsStart.Checked || f.runOnOpen.Checked || f.length.Minimum!=0.5m ||
                    f.length.Increment!=0.5m || f.length.Value!=10 || Audio.Frames(0.5m)!=24000 ||
                    Audio.Frames(1.5m)!=72000)return 20;
