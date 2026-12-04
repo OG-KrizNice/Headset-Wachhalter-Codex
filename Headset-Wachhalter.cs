@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
@@ -19,14 +20,25 @@ internal static class Program
         }
         if(args.Length>0 && args[0]=="--meter-check")
         {
-            try { using(var meter=new HeadsetMeter()){float p=meter.Peak;return p>=0 && p<=1?0:6;} }
+            try {
+                var outputs=HeadsetMeter.Outputs();
+                foreach(var output in outputs) {
+                    using(var meter=new HeadsetMeter(output.Id,true)){
+                        if(!meter.Connected || !(meter.Peak>=0 && meter.Peak<=1))return 6;
+                    }
+                    Audio.Find(output.Id);
+                }
+                return outputs.Count>0?0:6;
+            }
             catch(Exception e){return e.HResult==0?7:e.HResult;}
         }
         if(args.Length>0 && args[0]=="--meter-audio-check")
         {
             try {
-                using(var meter=new HeadsetMeter()) {
-                    var pulse=Task.Run(()=>Audio.Play(0.5m,0.18m,CancellationToken.None));
+                if(args.Length!=2)return 6;
+                string outputId=args[1];
+                using(var meter=new HeadsetMeter(outputId,true)) {
+                    var pulse=Task.Run(()=>Audio.Play(outputId,0.5m,0.18m,CancellationToken.None));
                     float peak=0; var watch=Stopwatch.StartNew();
                     while(!pulse.IsCompleted && watch.ElapsedMilliseconds<2500) {
                         peak=Math.Max(peak,meter.Peak);Thread.Sleep(10);
@@ -121,7 +133,9 @@ internal sealed class MainForm : Form
     readonly CheckBox windowsStart=new CheckBox(), runOnOpen=new CheckBox();
     readonly string settingsPath, startupPath;
     bool restoringStartup;
-    readonly ComboBox mode=new ComboBox();
+    readonly ComboBox mode=new ComboBox(), output=new ComboBox();
+    string outputId="";
+    bool refreshingOutputs;
     readonly Button start=new Button(), stop=new Button(), test=new Button();
     readonly Label state=new Label(), next=new Label();
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
@@ -152,7 +166,11 @@ internal sealed class MainForm : Form
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Information;
         var heading=Label("Headset-Wachhalter",24,15,510,37);
         heading.Font=new Font("Segoe UI",19,FontStyle.Bold);
-        Label("Ausgabe: ASUS TUF Gaming H1 Wireless",24,58,510,26);
+        Label("Wiedergabegerät",24,58,175,26);
+        output.AccessibleName="Wiedergabegerät";
+        output.DropDownStyle=ComboBoxStyle.DropDownList;
+        output.DropDownWidth=355;
+        Put(output,210,55,355,28);
         Label("Modus",24,96,175,25);
         mode.DropDownStyle=ComboBoxStyle.DropDownList;
         mode.Items.AddRange(new object[]{"Bei Stille \u00b7 begrenzt verl\u00e4ngern","Dauerbetrieb \u00b7 Ton wiederholen"});
@@ -196,6 +214,17 @@ internal sealed class MainForm : Form
         mode.SelectedIndexChanged+=(s,e)=>RefreshStatus();
         signals.ValueChanged+=(s,e)=>RefreshStatus();
         LoadSettings();
+        RefreshOutputs();
+        Activated+=(s,e)=>{if(output.Enabled)RefreshOutputs();};
+        output.DropDown+=(s,e)=>RefreshOutputs();
+        output.SelectionChangeCommitted+=(s,e)=>{
+            if(refreshingOutputs)return;
+            var selected=output.SelectedItem as PlaybackOutput;
+            if(selected!=null)outputId=selected.Id;
+            note=SelectedOutput!=null?"Bereit. Mit „Ton testen“ kannst du die Ausgabe prüfen.":"Bitte ein Wiedergabegerät auswählen.";
+            SaveSettings();
+            RefreshStatus();
+        };
         try {
             string previous=Options.ShortcutTarget(startupPath);
             windowsStart.Checked=String.Equals(previous,Application.ExecutablePath,StringComparison.OrdinalIgnoreCase);
@@ -213,6 +242,29 @@ internal sealed class MainForm : Form
         FormClosing+=(s,e)=>{timer.Stop();if(active!=null)active.Cancel();CloseMeter();SaveSettings();};
         FormClosed+=(s,e)=>tray.Visible=false;
         RefreshStatus();timer.Start();
+    }
+    PlaybackOutput SelectedOutput { get {return output.SelectedItem as PlaybackOutput;} }
+    void RefreshOutputs()
+    {
+        refreshingOutputs=true;
+        output.BeginUpdate();
+        try {
+            var devices=HeadsetMeter.Outputs();
+            output.Items.Clear();
+            output.Items.Add(outputId.Length==0?"Gerät auswählen":"Gespeichertes Gerät nicht verbunden");
+            output.SelectedIndex=0;
+            foreach(var device in devices){
+                int index=output.Items.Add(device);
+                if(String.Equals(device.Id,outputId,StringComparison.OrdinalIgnoreCase))output.SelectedIndex=index;
+            }
+        } catch {
+            output.Items.Clear();
+            output.SelectedIndex=output.Items.Add("Wiedergabegeräte nicht verfügbar");
+        } finally {
+            output.EndUpdate();
+            refreshingOutputs=false;
+            RefreshStatus();
+        }
     }
     void MinimizeToTrayIfRequested()
     {
@@ -265,6 +317,7 @@ internal sealed class MainForm : Form
             if(lines.Length>=9){ReadNumber(lines[6],repeatMin);ReadNumber(lines[7],repeatSec);ReadNumber(lines[8],signals);}
             else {repeatMin.Value=min.Value;repeatSec.Value=sec.Value;}
             if(lines.Length>=10)minimizeToTray.Checked=lines[9]=="1";
+            if(lines.Length>=11)outputId=lines[10];
         } catch {note="Gespeicherte Einstellungen konnten nicht geladen werden.";}
     }
     static decimal Half(decimal n){return Math.Round(n*2,0,MidpointRounding.AwayFromZero)/2;}
@@ -281,7 +334,7 @@ internal sealed class MainForm : Form
             var inv=CultureInfo.InvariantCulture;
             File.WriteAllLines(settingsPath,new[]{mode.SelectedIndex.ToString(inv),min.Value.ToString(inv),
                 sec.Value.ToString(inv),length.Value.ToString(inv),level.Value.ToString(inv),runOnOpen.Checked?"1":"0",
-                repeatMin.Value.ToString(inv),repeatSec.Value.ToString(inv),signals.Value.ToString(inv),minimizeToTray.Checked?"1":"0"});
+                repeatMin.Value.ToString(inv),repeatSec.Value.ToString(inv),signals.Value.ToString(inv),minimizeToTray.Checked?"1":"0",outputId});
         } catch {note="Einstellungen konnten nicht gespeichert werden.";RefreshStatus();}
     }
     void ChangeStartup()
@@ -314,6 +367,9 @@ internal sealed class MainForm : Form
                 f.length.DownButton();
                 f.signals.Value=3;f.repeatSec.Value=10;f.repeatMin.Value=0;
                 if(!f.repeatSec.Enabled || f.RepeatGap!=10000)return 29;
+                if(f.SelectedOutput!=null || f.start.Enabled || f.test.Enabled)return 44;
+                var outputs=HeadsetMeter.Outputs();
+                f.outputId=outputs.Count>0?outputs[0].Id:"unavailable-test-endpoint";
                 f.runOnOpen.Checked=true;
                 if(File.Exists(link))return 22;
                 f.windowsStart.Checked=true;
@@ -324,33 +380,43 @@ internal sealed class MainForm : Form
                 f.windowsStart.Checked=false;
                 if(File.Exists(link) || !f.runOnOpen.Checked)return 25;
                 f.Show();Application.DoEvents();
-                if(!f.running || f.active!=null)return 26;
+                if(f.outputId.Length==0 || f.active!=null)return 26;
+                if(f.SelectedOutput==null){
+                    if(f.running || f.start.Enabled || f.test.Enabled || f.note!=Disconnected)return 45;
+                } else if(!f.running)return 26;
                 f.WindowState=FormWindowState.Minimized;Application.DoEvents();
                 if(!f.Visible || !f.ShowInTaskbar || f.tray.Visible || f.inTray)return 33;
                 f.WindowState=FormWindowState.Normal;Application.DoEvents();
                 f.minimizeToTray.Checked=true;
                 var currentMeter=f.meter;
                 f.WindowState=FormWindowState.Minimized;Application.DoEvents();
-                if(f.Visible || f.ShowInTaskbar || !f.tray.Visible || !f.inTray || !f.running)return 34;
+                if(f.Visible || f.ShowInTaskbar || !f.tray.Visible || !f.inTray)return 34;
                 bool ticked=false;
                 f.timer.Tick+=(s,e)=>ticked=true;
                 var wait=Stopwatch.StartNew();
                 while(!ticked && wait.ElapsedMilliseconds<2000){Thread.Sleep(10);Application.DoEvents();}
                 if(!ticked)return 35;
-                if(!f.running || f.meter!=currentMeter || f.tray.Text!="Headset-Wachhalter: aktiv")return 38;
+                if(f.meter!=currentMeter || f.tray.Text!=(f.running?"Headset-Wachhalter: aktiv":"Headset-Wachhalter: gestoppt"))return 38;
                 f.RestoreFromTray();Application.DoEvents();
                 if(!f.Visible)return 40;
                 if(!f.ShowInTaskbar)return 41;
                 if(f.tray.Visible || f.inTray)return 42;
                 if(f.WindowState!=FormWindowState.Normal)return 36;
-                if(!f.running)return 43;
                 f.WindowState=FormWindowState.Minimized;Application.DoEvents();
                 f.trayMenu.Show(new Point(30,30));f.trayExit.PerformClick();Application.DoEvents();
                 if(!f.IsDisposed || f.Visible || f.tray.Visible || f.meter!=null)return 37;
             }
             using(var f=new MainForm(settings,link)) {
                 if(f.windowsStart.Checked || !f.runOnOpen.Checked || !f.minimizeToTray.Checked)return 27;
+                f.outputId="unavailable-test-endpoint";
+                f.SaveSettings();
+            }
+            using(var f=new MainForm(settings,link)) {
+                f.Show();Application.DoEvents();
+                if(f.running || f.SelectedOutput!=null || f.start.Enabled || f.test.Enabled ||
+                    f.outputId!="unavailable-test-endpoint" || f.note!=Disconnected)return 45;
                 f.runOnOpen.Checked=false;
+                f.Close();
             }
             using(var f=new MainForm(settings,link)) {
                 f.Show();Application.DoEvents();
@@ -368,17 +434,25 @@ internal sealed class MainForm : Form
     void Start()
     {
         if(running || active!=null)return;
+        RefreshOutputs();
+        if(SelectedOutput==null){
+            note=outputId.Length==0?"Bitte zuerst ein Wiedergabegerät auswählen.":Disconnected;
+            RefreshStatus();
+            return;
+        }
         if(Auto && Gap<5000){note="Die Stille vor dem ersten Ton muss mindestens 5 Sekunden dauern.";RefreshStatus();return;}
         if(Repeats && (RepeatGap<5000 || RepeatGap<=(long)(length.Value*1000))){note="Der Abstand zwischen T\u00f6nen muss mindestens 5 Sekunden betragen und l\u00e4nger als die Tondauer sein.";RefreshStatus();return;}
         try {
-            if(Auto){meter=new HeadsetMeter();flow.Begin(clock.ElapsedMilliseconds,meter.Peak>0.0003f,Gap);}
+            meter=new HeadsetMeter(outputId,Auto);
+            if(Auto)flow.Begin(clock.ElapsedMilliseconds,meter.Peak>0.0003f,Gap);
             running=true;
             note=Auto?"Nach dem letzten Ton folgt der Nachlauf. Neuer Ton vom PC startet die Stillemessung neu.":"Dauerbetrieb ist aktiv.";
             SaveSettings();
             if(!Auto)Pulse();
-        } catch {Stop("ASUS-Ausgabe kann nicht gemessen werden. Empfänger und Verbindung prüfen.");}
+        } catch {Stop("Das gewählte Wiedergabegerät konnte nicht geöffnet werden.");}
         RefreshStatus();
     }
+    const string Disconnected="Wiedergabegerät getrennt. Neu verbinden und erneut Start drücken.";
     void Stop(string reason)
     {
         running=false;
@@ -387,11 +461,20 @@ internal sealed class MainForm : Form
     }
     void Tick()
     {
+        if(running){
+            bool connected;
+            try {connected=meter.Connected;} catch {connected=false;}
+            if(!connected){
+                Stop(Disconnected);
+                RefreshOutputs();
+                return;
+            }
+        }
         if(running && active==null){
             long now=clock.ElapsedMilliseconds;
             if(Auto && now>=ignoreThrough){
                 try {if(flow.Tick(now,meter.Peak>0.0003f,Gap,RepeatGap,(int)signals.Value))Pulse();}
-                catch {Stop("ASUS-Ausgabe nicht mehr erreichbar. Neu verbinden und Start drücken.");}
+                catch {Stop(Disconnected);RefreshOutputs();}
             }
             else if(!Auto && now>=due)Pulse();
         }
@@ -399,16 +482,17 @@ internal sealed class MainForm : Form
     }
     async void Pulse()
     {
-        if(active!=null)return;
+        if(active!=null || SelectedOutput==null)return;
+        string endpoint=SelectedOutput.Id;
         var token=new CancellationTokenSource();active=token;
         due=clock.ElapsedMilliseconds+RepeatGap;
         decimal s=length.Value,a=level.Value;
         note="Spielt "+s.ToString("0.0")+" Sekunden bei "+a.ToString("0.00")+" %.";RefreshStatus();
         try {
-            await Task.Run(()=>Audio.Play(s,a,token.Token));
+            await Task.Run(()=>Audio.Play(endpoint,s,a,token.Token));
             if(!token.IsCancellationRequested)note="Letztes Signal: "+DateTime.Now.ToString("HH:mm:ss")+".";
         } catch(OperationCanceledException) {}
-          catch(Exception ex){if(!token.IsCancellationRequested)Stop(ex.Message);}
+          catch(Exception ex){if(!token.IsCancellationRequested){Stop(ex.Message);RefreshOutputs();}}
         finally {
             ignoreThrough=clock.ElapsedMilliseconds+400;active=null;token.Dispose();
             if(!IsDisposed && !Disposing)RefreshStatus();
@@ -417,7 +501,9 @@ internal sealed class MainForm : Form
     void RefreshStatus()
     {
         bool editing=!running && active==null;
-        start.Enabled=editing;test.Enabled=editing;stop.Enabled=!editing;
+        output.Enabled=editing;
+        start.Enabled=test.Enabled=editing && SelectedOutput!=null;
+        stop.Enabled=!editing;
         mode.Enabled=length.Enabled=level.Enabled=editing;
         min.Enabled=sec.Enabled=signals.Enabled=editing && Auto;
         repeatMin.Enabled=repeatSec.Enabled=editing && Repeats;
@@ -492,6 +578,13 @@ internal static class Options
     }
 }
 
+internal sealed class PlaybackOutput
+{
+    internal readonly string Id, Name;
+    internal PlaybackOutput(string id,string name){Id=id;Name=name;}
+    public override string ToString(){return Name;}
+}
+
 internal sealed class HeadsetMeter : IDisposable
 {
     [StructLayout(LayoutKind.Sequential)] struct Key { public Guid fmt; public uint id; }
@@ -499,102 +592,134 @@ internal sealed class HeadsetMeter : IDisposable
         [FieldOffset(0)]public ushort type;[FieldOffset(8)]public IntPtr ptr;
     }
     [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface Enumerator { void EnumAudioEndpoints(int flow,uint state,out Collection collection); }
+    interface Enumerator {
+        void EnumAudioEndpoints(int flow,uint state,out Collection collection);
+        void GetDefaultAudioEndpoint(int flow,int role,out Device device);
+        void GetDevice([MarshalAs(UnmanagedType.LPWStr)]string id,out Device device);
+    }
     [ComImport,Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface Collection { void GetCount(out uint count);void Item(uint index,out Device device); }
     [ComImport,Guid("D666063F-1587-4E43-81F1-B948E807363F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface Device {
         void Activate(ref Guid iid,uint clsctx,IntPtr args,[MarshalAs(UnmanagedType.IUnknown)]out object target);
         void OpenPropertyStore(uint access,out Props props);
+        void GetId([MarshalAs(UnmanagedType.LPWStr)]out string id);
+        void GetState(out uint state);
     }
     [ComImport,Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface Props { void GetCount(out uint count);void GetAt(uint idx,out Key key);void GetValue(ref Key key,out Value value); }
     [ComImport,Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface Meter { void GetPeakValue(out float peak); }
     [DllImport("ole32.dll")] static extern int PropVariantClear(ref Value value);
+    const uint Active=1;
+    Device device;
     Meter meter;
-    public HeadsetMeter()
+    static Enumerator CreateEnumerator()
     {
-        var e=(Enumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")));
+        return (Enumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")));
+    }
+    internal static List<PlaybackOutput> Outputs()
+    {
+        var outputs=new List<PlaybackOutput>();
+        var e=CreateEnumerator();
         Collection list=null;
         try {
-            e.EnumAudioEndpoints(0,1,out list);uint count;list.GetCount(out count);
+            e.EnumAudioEndpoints(0,Active,out list);
+            uint count;list.GetCount(out count);
             for(uint i=0;i<count;i++){
                 Device d=null;Props p=null;
                 try {
-                    list.Item(i,out d);d.OpenPropertyStore(0,out p);
+                    list.Item(i,out d);
+                    string id;d.GetId(out id);
+                    d.OpenPropertyStore(0,out p);
                     var key=new Key{fmt=new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),id=14};
-                    Value v;p.GetValue(ref key,out v);string name;
+                    Value v;p.GetValue(ref key,out v);
+                    string name;
                     try {name=v.type==31?Marshal.PtrToStringUni(v.ptr):null;}finally{PropVariantClear(ref v);}
-                    if(name==null || name.IndexOf("TUF GAMING H1",StringComparison.OrdinalIgnoreCase)<0)continue;
-                    if(meter!=null)throw new InvalidOperationException("Mehrere ASUS-Ausgaben.");
-                    var iid=typeof(Meter).GUID;object instance;d.Activate(ref iid,23,IntPtr.Zero,out instance);meter=(Meter)instance;
+                    outputs.Add(new PlaybackOutput(id,String.IsNullOrEmpty(name)?"Wiedergabegerät "+(i+1):name));
                 } finally {Release(p);Release(d);}
             }
-            if(meter==null)throw new InvalidOperationException("ASUS-Ausgabe fehlt.");
-        } catch {Dispose();throw;}
-        finally {Release(list);Release(e);}
+        } finally {Release(list);Release(e);}
+        outputs.Sort((a,b)=>StringComparer.CurrentCultureIgnoreCase.Compare(a.Name,b.Name));
+        return outputs;
     }
+    public HeadsetMeter(string id,bool measure)
+    {
+        var e=CreateEnumerator();
+        try {
+            e.GetDevice(id,out device);
+            if(!Connected)throw new InvalidOperationException("Wiedergabegerät getrennt.");
+            if(measure){
+                var iid=typeof(Meter).GUID;
+                object instance;device.Activate(ref iid,23,IntPtr.Zero,out instance);meter=(Meter)instance;
+            }
+        } catch {Dispose();throw;}
+        finally {Release(e);}
+    }
+    public bool Connected { get {uint state;device.GetState(out state);return state==Active;} }
     public float Peak { get {float value;meter.GetPeakValue(out value);return value;} }
-    public void Dispose(){Release(meter);meter=null;}
+    public void Dispose(){Release(meter);meter=null;Release(device);device=null;}
     static void Release(object obj){if(obj!=null)Marshal.ReleaseComObject(obj);}
 }
 
 internal static class Audio
 {
-    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct Caps {
-        public ushort m,p; public uint ver;
-        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string name;
-        public uint formats; public ushort ch,res; public uint support;
-    }
     [StructLayout(LayoutKind.Sequential,Pack=2)] struct Fmt { public ushort tag,ch; public uint rate,bps; public ushort align,bits,extra; }
     [StructLayout(LayoutKind.Sequential)] struct Hdr { public IntPtr data; public uint len, rec; public UIntPtr user; public uint flags,loops; public IntPtr next; public UIntPtr reserved; }
     [DllImport("winmm.dll")] static extern uint waveOutGetNumDevs();
-    [DllImport("winmm.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern uint waveOutGetDevCapsW(UIntPtr id,out Caps c,uint size);
+    [DllImport("winmm.dll")] static extern uint waveOutMessage(IntPtr device,uint message,out uint bytes,IntPtr unused);
+    [DllImport("winmm.dll")] static extern uint waveOutMessage(IntPtr device,uint message,IntPtr buffer,UIntPtr bytes);
     [DllImport("winmm.dll")] static extern uint waveOutOpen(out IntPtr h,uint id,ref Fmt f,IntPtr cb,IntPtr inst,uint flags);
     [DllImport("winmm.dll")] static extern uint waveOutPrepareHeader(IntPtr h,IntPtr p,uint size);
     [DllImport("winmm.dll")] static extern uint waveOutWrite(IntPtr h,IntPtr p,uint size);
     [DllImport("winmm.dll")] static extern uint waveOutUnprepareHeader(IntPtr h,IntPtr p,uint size);
     [DllImport("winmm.dll")] static extern uint waveOutReset(IntPtr h);
     [DllImport("winmm.dll")] static extern uint waveOutClose(IntPtr h);
-    static uint Find(out string label)
+    const uint QueryEndpointId=0x0800+17, QueryEndpointIdSize=0x0800+18;
+    static bool Matches(uint index,string endpoint)
     {
-        uint id=0,count=0; label=null;
-        for(uint i=0;i<waveOutGetNumDevs();i++)
-        {
-            Caps c;
-            if(waveOutGetDevCapsW((UIntPtr)i,out c,(uint)Marshal.SizeOf(typeof(Caps)))==0 &&
-                c.name!=null && c.name.IndexOf("TUF GAMING H1",StringComparison.OrdinalIgnoreCase)>=0)
-            { id=i; label=c.name; count++; }
-        }
-        if(count!=1) throw new InvalidOperationException(count==0 ? "ASUS-Headset nicht gefunden. Kein Ton abgespielt." : "Mehrere passende Ausgaben. Kein Ton abgespielt.");
-        return id;
+        var device=new IntPtr((long)index);
+        uint bytes;
+        if(waveOutMessage(device,QueryEndpointIdSize,out bytes,IntPtr.Zero)!=0 || bytes<2)return false;
+        IntPtr buffer=Marshal.AllocHGlobal(checked((int)bytes));
+        try {
+            return waveOutMessage(device,QueryEndpointId,buffer,(UIntPtr)bytes)==0 &&
+                   String.Equals(Marshal.PtrToStringUni(buffer),endpoint,StringComparison.OrdinalIgnoreCase);
+        } finally {Marshal.FreeHGlobal(buffer);}
     }
-    public static string DeviceName() { string s; Find(out s); return s; }
-    static void Check(uint code,string step) { if(code!=0) throw new InvalidOperationException("ASUS-Ausgabe: "+step+" fehlgeschlagen ("+code+")."); }
+    internal static uint Find(string endpoint)
+    {
+        uint count=waveOutGetNumDevs();
+        for(uint i=0;i<count;i++){
+            if(Matches(i,endpoint))return i;
+        }
+        throw new InvalidOperationException("Das gewählte Wiedergabegerät ist für die Tonausgabe nicht verfügbar.");
+    }
+    static void Check(uint code,string step) { if(code!=0) throw new InvalidOperationException("Wiedergabegerät: "+step+" fehlgeschlagen ("+code+")."); }
     const int rate=48000;
     internal static int Frames(decimal seconds){return (int)(rate*seconds);}
-    public static void Play(decimal seconds,decimal percent,CancellationToken token)
+    public static void Play(string endpoint,decimal seconds,decimal percent,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        string label; uint id=Find(out label);
         int frames=Frames(seconds);
         double amp=(double)percent/100.0*32767.0;
         short[] pcm=new short[frames*2];
         for(int i=0;i<frames;i++) { double fade=Math.Min(1,Math.Min(i,frames-1-i)/4800.0); pcm[2*i]=pcm[2*i+1]=(short)(amp*fade*Math.Sin(2*Math.PI*440*i/rate)); }
         token.ThrowIfCancellationRequested();
         Fmt f=new Fmt{tag=1,ch=2,rate=rate,bps=rate*4,align=4,bits=16};
+        uint id=Find(endpoint);
         IntPtr h; Check(waveOutOpen(out h,id,ref f,IntPtr.Zero,IntPtr.Zero,0),"Öffnen");
         GCHandle pin=GCHandle.Alloc(pcm,GCHandleType.Pinned);
         uint hs=(uint)Marshal.SizeOf(typeof(Hdr)); IntPtr p=Marshal.AllocHGlobal((int)hs); bool ready=false;
         try {
+            if(!Matches(id,endpoint))throw new InvalidOperationException("Wiedergabegerät wurde während des Öffnens getrennt.");
             Marshal.StructureToPtr(new Hdr{data=pin.AddrOfPinnedObject(),len=(uint)(pcm.Length*2)},p,false);
             Check(waveOutPrepareHeader(h,p,hs),"Vorbereiten"); ready=true;
             token.ThrowIfCancellationRequested(); Check(waveOutWrite(h,p,hs),"Wiedergabe");
             var w=Stopwatch.StartNew();
             while((Marshal.PtrToStructure<Hdr>(p).flags&1)==0){
                 token.ThrowIfCancellationRequested();
-                if(w.Elapsed.TotalSeconds>(double)seconds+3)throw new TimeoutException("Das ASUS-Headset hat nicht rechtzeitig geantwortet.");
+                if(w.Elapsed.TotalSeconds>(double)seconds+3)throw new TimeoutException("Das Wiedergabegerät hat nicht rechtzeitig geantwortet.");
                 Thread.Sleep(15);
             }
         }

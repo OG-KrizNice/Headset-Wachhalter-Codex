@@ -1,12 +1,14 @@
 # Headset-Wachhalter
 
-Portable Windows-App für das **ASUS TUF Gaming H1 Wireless**. Die App misst nur den Wiedergabepegel des passenden ASUS-Ausgangs, nimmt nichts auf und ändert die Windows-Lautstärke nicht. Andere Headsets werden derzeit nicht unterstützt.
+Portable Windows-App für Headsets mit einem Windows-Wiedergabegerät. Die App misst den Wiedergabepegel am ausgewählten Ausgang und gibt dort den Wachhalteton aus. Sie nimmt nichts auf und ändert die Windows-Lautstärke nicht.
 
 ## Download und Start
 
 1. [Headset-Wachhalter.exe herunterladen](https://github.com/OG-KrizNice/Headset-Wachhalter-Codex/releases/latest/download/Headset-Wachhalter.exe) und in einem festen Ordner speichern.
-2. Die EXE öffnen. Bei Bedarf mit **Ton testen** die Dauer und den Pegel prüfen.
+2. Die EXE öffnen und das Headset unter **Wiedergabegerät** auswählen. Mit **Ton testen** die Ausgabe, Dauer und den Pegel prüfen. Die Auswahl wird gespeichert.
 3. **Start** anklicken oder **Überwachung beim Öffnen starten** einschalten. **Mit Windows starten** ist davon unabhängig und öffnet die App erst bei der Windows-Anmeldung.
+
+Geht die Verbindung verloren, stoppt die Wiedergabe. Nach dem Wiederverbinden **Start** drücken. Zum Wechseln des Geräts zuerst **Stopp** drücken.
 
 ### Modi
 
@@ -35,4 +37,4 @@ Die portable EXE liegt danach unter `dist\Headset-Wachhalter.exe`. Der Selbsttes
 
 ## English summary
 
-Portable Windows keep-alive for the **ASUS TUF Gaming H1 Wireless** only. The app either plays a limited number of configurable tones in response to silence or plays them at a fixed interval. It does not record audio. Two independent options control Windows login launch and automatic monitoring. The manual GitHub update check offers a download; close the app and replace the old EXE to install an update.
+Portable Windows keep-alive for headsets with a selectable Windows playback device. The app either plays a limited number of configurable tones in response to silence or plays them at a fixed interval. It does not record audio. Two independent options control Windows login launch and automatic monitoring. The manual GitHub update check offers a download; close the app and replace the old EXE to install an update.
