@@ -14,16 +14,20 @@ using Microsoft.Win32;
 internal sealed class SharedTheme
 {
     internal static readonly string[] Keys={"background","surface","raised","line","primary","text","muted","focus","error","onPrimary","statusBar","onStatusBar","navigationBar","onNavigationBar"};
-    static readonly string[] Light={"#f5f8f7","#ffffff","#e5eef7","#aab9c5","#1a684b","#172b25","#40586e","#1d4ed8","#a61b35","#ffffff","#e5eef7","#172b25","#f5f8f7","#172b25"};
-    static readonly string[] Dark={"#10151e","#18212e","#243143","#526179","#1a684b","#f1f5f9","#bac7d8","#fbbf24","#fda4af","#ffffff","#18212e","#f1f5f9","#10151e","#f1f5f9"};
+    static readonly string[] Light={"#f5f8f7","#f5f8f7","#e5eef7","#aab9c5","#1a684b","#172b25","#40586e","#1d4ed8","#a61b35","#ffffff","#f5f8f7","#172b25","#f5f8f7","#172b25"};
+    static readonly string[] Dark={"#10151e","#18212e","#243143","#526179","#2563eb","#f1f5f9","#bac7d8","#fbbf24","#fda4af","#ffffff","#18212e","#f1f5f9","#18212e","#f1f5f9"};
     internal string Name,Mode,Source;
     readonly Dictionary<string,Color>[] palettes={new Dictionary<string,Color>(),new Dictionary<string,Color>()};
     readonly HeaderGradient[] gradients=new HeaderGradient[2];
-    internal static SharedTheme Standard(string mode)
+    internal static SharedTheme Standard(string mode,bool builtIn=true)
     {
         var t=new SharedTheme{Mode=mode,Name=mode=="dark"?"Dunkel":mode=="light"?"Hell":"System"};
         for(int i=0;i<Keys.Length;i++){
             t.palettes[0][Keys[i]]=ReadColor(Light[i]);t.palettes[1][Keys[i]]=ReadColor(Dark[i]);
+        }
+        if(builtIn){
+            t.gradients[0]=new HeaderGradient{Angle=115,Colors=new[]{ReadColor("#f5f8f7"),ReadColor("#1a684b")},Positions=new[]{0f,1f}};
+            t.gradients[1]=new HeaderGradient{Angle=115,Colors=new[]{ReadColor("#18212e"),ReadColor("#2563eb")},Positions=new[]{0f,1f}};
         }
         return t;
     }
@@ -68,7 +72,7 @@ internal sealed class SharedTheme
     {
         if(json==null || json.Length>32768)throw new FormatException("Theme-Datei ist zu gross.");
         var data=Object(new JavaScriptSerializer{MaxJsonLength=32768,RecursionLimit=20}.DeserializeObject(json.TrimStart('\uFEFF')));
-        var t=Standard("system");object raw;
+        var t=Standard("system",false);object raw;
         if(data.TryGetValue("version",out raw)){
             if(!(raw is int) || (int)raw!=1)throw new FormatException("Unbekannte Theme-Version.");
             t.Mode=Require(data,"mode") as string;
@@ -291,6 +295,16 @@ internal sealed partial class MainForm
         Directory.CreateDirectory(dir);
         string file=Path.Combine(dir,"themes.json");
         try{
+            var system=SharedTheme.Standard("system");
+            var fixedLight=SharedTheme.Standard("light");
+            var fixedDark=SharedTheme.Standard("dark");
+            foreach(string key in SharedTheme.Keys){
+                if(system.Colors(false)[key]!=fixedLight.Colors(true)[key] ||
+                   system.Colors(true)[key]!=fixedDark.Colors(false)[key])return false;
+            }
+            if(system.Gradient(false).Angle!=115 || system.Gradient(true).Angle!=115 ||
+               system.Gradient(false).Colors[1]!=system.Colors(false)["primary"] ||
+               system.Gradient(true).Colors[1]!=system.Colors(true)["primary"])return false;
             string light=Palette("#aa1111"),dark=Palette("#1122aa");
             string json="{\"version\":1,\"name\":\"Gemeinsam\",\"mode\":\"system\",\"palettes\":{\"light\":"+light+",\"dark\":"+dark+"},\"gradients\":{\"dark\":{\"angle\":115,\"stops\":[{\"color\":\"#123456\",\"at\":0},{\"color\":\"#222222\",\"at\":30},{\"color\":\"#abcdef\",\"at\":100}]}}}";
             var t=SharedTheme.Parse(json,"Fallback");
