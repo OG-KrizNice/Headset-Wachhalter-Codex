@@ -30,7 +30,7 @@ Die lokale Design-Beta wird mit \`build.ps1 -ThemePreview -OutputDirectory dist\
 
 ### Sprache
 
-Die Oberfläche ist auf Deutsch, Englisch, vereinfachtem Chinesisch, Hindi, Spanisch, Arabisch, Französisch, Bengalisch, Portugiesisch und Russisch verfügbar. Deutsch ist voreingestellt. Arabisch spiegelt die Oberfläche. Die Sprachwahl wird gespeichert.
+Die Oberfläche ist auf Deutsch, Englisch, vereinfachtem Chinesisch, Hindi, Spanisch, Arabisch, Französisch, Bengalisch, Portugiesisch, Indonesisch und zusätzlich Russisch verfügbar. Deutsch ist voreingestellt. Arabisch spiegelt die Oberfläche. Die Sprachwahl wird gespeichert.
 
 ### Updates
 
