@@ -51,9 +51,11 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         if(args.Length>0 && args[0]=="--ui-check")return MainForm.CheckOptions();
+        if(args.Length>0 && args[0]=="--theme-check")return MainForm.CheckThemes()?0:50;
+        if(args.Length>0 && args[0]=="--language-check")return MainForm.CheckLanguages()?0:51;
         bool first;
         using(var mutex=new Mutex(true,@"Local\Headset-Wachhalter",out first)) {
-            if(!first){MessageBox.Show("Bitte zuerst den anderen Headset-Wachhalter schließen.");return 0;}
+            if(!first){var ui=UserUi.Read(Options.SettingsPath);ui.Dialog(null,"Headset-Wachhalter",ui.T("existing"));return 0;}
             using(var form=new MainForm()) Application.Run(form);
         }
         return 0;
@@ -119,11 +121,15 @@ internal sealed class Cycle
     }
 }
 
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     readonly NumericUpDown min=Number(0,60,4), sec=Number(0,59,45), length=Number(0.5m,30,10), level=Number(0.03m,3,1.83m);
     readonly NumericUpDown repeatMin=Number(0,60,4), repeatSec=Number(0,59,45), signals=Number(1,10,1);
     readonly Button update=new Button();
+    readonly ComboBox languages=new ComboBox();
+    readonly CheckBox automaticUpdate=new CheckBox();
+    readonly UserUi ui;
+    bool checkingUpdates;
     readonly CheckBox minimizeToTray=new CheckBox();
     readonly NotifyIcon tray=new NotifyIcon();
     readonly ContextMenuStrip trayMenu=new ContextMenuStrip();
@@ -145,20 +151,35 @@ internal sealed class MainForm : Form
     CancellationTokenSource active;
     long due, ignoreThrough;
     bool running;
-    string note="Bereit. Kein automatischer Ton vor Start.";
+    string note;
     long Gap { get {return ((long)min.Value*60+(long)sec.Value)*1000;} }
     long RepeatGap { get {return ((long)repeatMin.Value*60+(long)repeatSec.Value)*1000;} }
     bool Repeats { get {return !Auto || signals.Value>1;} }
     bool Auto { get {return mode.SelectedIndex==0;} }
 
+#if THEME_PREVIEW
+    public MainForm() : this(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Headset-Wachhalter-Design-Beta","settings.txt"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Headset-Wachhalter-Design-Beta","preview.lnk"))
+    {
+        windowsStart.Enabled=false;
+        windowsStart.Text+=" (in der Beta deaktiviert)";
+    }
+#else
     public MainForm() : this(Options.SettingsPath,Options.ShortcutPath) {}
+#endif
     MainForm(string settings,string startup)
     {
         settingsPath=settings;startupPath=startup;
+        ui=UserUi.Read(settingsPath);note=T("ready");
         Text="Headset-Wachhalter "+Updates.Current;
+#if THEME_PREVIEW
+        Text+=" (Design-Beta)";
+#endif
         Font=new Font("Segoe UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;
-        ClientSize=new Size(595,622);
+        ClientSize=new Size(595,725);
+        AutoScroll=true;
         FormBorderStyle=FormBorderStyle.FixedSingle;
         StartPosition=FormStartPosition.CenterScreen;
         MaximizeBox=false;
@@ -166,36 +187,36 @@ internal sealed class MainForm : Form
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Information;
         var heading=Label("Headset-Wachhalter",24,15,510,37);
         heading.Font=new Font("Segoe UI",19,FontStyle.Bold);
-        Label("Wiedergabegerät",24,58,175,26);
-        output.AccessibleName="Wiedergabegerät";
+        Label("@device",24,58,175,26);
+        output.AccessibleName=T("device");
         output.DropDownStyle=ComboBoxStyle.DropDownList;
         output.DropDownWidth=355;
         Put(output,210,55,355,28);
-        Label("Modus",24,96,175,25);
+        Label("@mode",24,96,175,25);
         mode.DropDownStyle=ComboBoxStyle.DropDownList;
-        mode.Items.AddRange(new object[]{"Bei Stille \u00b7 begrenzt verl\u00e4ngern","Dauerbetrieb \u00b7 Ton wiederholen"});
+        mode.Items.AddRange(new object[]{T("limited"),T("continuous")});
         mode.SelectedIndex=0;
         Put(mode,210,93,305,28);
-        Label("Stille bis zum ersten Ton",24,136,245,27);
-        Put(min,258,133,66,28);Label("Min.",331,137,45,24);
-        Put(sec,377,133,64,28);Label("Sek.",451,137,64,24);
-        Label("Abstand zwischen T\u00f6nen",24,176,245,27);
-        Put(repeatMin,258,173,66,28);Label("Min.",331,177,45,24);
-        Put(repeatSec,377,173,64,28);Label("Sek.",451,177,64,24);
-        Label("T\u00f6ne pro Stillephase",24,216,245,27);
-        Put(signals,258,213,66,28);Label("1 = keine Wiederholung",331,217,225,24);
-        Label("Tondauer",24,256,175,27);
+        Label("@silence",24,136,245,27);
+        Put(min,258,133,66,28);Label("@min",331,137,45,24);
+        Put(sec,377,133,64,28);Label("@sec",451,137,64,24);
+        Label("@gap",24,176,245,27);
+        Put(repeatMin,258,173,66,28);Label("@min",331,177,45,24);
+        Put(repeatSec,377,173,64,28);Label("@sec",451,177,64,24);
+        Label("@tones",24,216,245,27);
+        Put(signals,258,213,66,28);Label("@once",331,217,225,24);
+        Label("@length",24,256,175,27);
         length.DecimalPlaces=1;length.Increment=0.5m;
         length.ValueChanged+=(s,e)=>{decimal v=Half(length.Value);if(v!=length.Value)length.Value=v;};
-        Put(length,258,253,66,28);Label("Sekunden",331,257,200,24);
-        Label("Tonpegel",24,296,175,27);
+        Put(length,258,253,66,28);Label("@seconds",331,257,200,24);
+        Label("@volume",24,296,175,27);
         level.DecimalPlaces=2;level.Increment=0.05m;
-        Put(level,258,293,66,28);Label("% des Testsignals",331,297,225,24);
-        windowsStart.Text="Mit Windows starten (bei Anmeldung)";
-        runOnOpen.Text="\u00dcberwachung beim \u00d6ffnen starten";
+        Put(level,258,293,66,28);Label("@pct",331,297,225,24);
+        SetText(windowsStart,"@autostart");
+        SetText(runOnOpen,"@autorun");
         Put(windowsStart,24,333,511,28);
         Put(runOnOpen,24,362,511,28);
-        minimizeToTray.Text="In den Infobereich minimieren";
+        SetText(minimizeToTray,"@mintray");
         Put(minimizeToTray,24,391,540,28);
         tray.Icon=Icon;
         tray.Text="Headset-Wachhalter";
@@ -205,12 +226,14 @@ internal sealed class MainForm : Form
         trayExit.Click+=(s,e)=>Close();
         tray.MouseDoubleClick+=(s,e)=>{if(e.Button==MouseButtons.Left)RestoreFromTray();};
         Resize+=(s,e)=>MinimizeToTrayIfRequested();
-        Button(start,"Start",24,439,100);Button(stop,"Stopp",133,439,100);Button(test,"Ton testen",245,439,130);
-        Button(update,"Auf Updates pr\u00fcfen",390,439,175);
-        update.Click+=(s,e)=>CheckForUpdate();
+        Button(start,"@start",24,439,100);Button(stop,"@stop",133,439,100);Button(test,"@test",245,439,130);
+        Button(update,"@update",390,439,175);
+        update.Click+=(s,e)=>CheckForUpdate(false);
         start.BackColor=Color.FromArgb(26,104,75);start.ForeColor=Color.White;start.FlatStyle=FlatStyle.Flat;start.FlatAppearance.BorderSize=0;
-        Put(next,24,490,545,28);next.Font=new Font("Segoe UI",10,FontStyle.Bold);
-        Put(state,24,525,545,75);
+        Put(next,24,598,545,28);next.Font=new Font("Segoe UI",10,FontStyle.Bold);
+        Put(state,24,631,545,63);
+        InitThemes(heading);
+        InitLanguages();
         mode.SelectedIndexChanged+=(s,e)=>RefreshStatus();
         signals.ValueChanged+=(s,e)=>RefreshStatus();
         LoadSettings();
@@ -221,27 +244,97 @@ internal sealed class MainForm : Form
             if(refreshingOutputs)return;
             var selected=output.SelectedItem as PlaybackOutput;
             if(selected!=null)outputId=selected.Id;
-            note=SelectedOutput!=null?"Bereit. Mit „Ton testen“ kannst du die Ausgabe prüfen.":"Bitte ein Wiedergabegerät auswählen.";
+            note=SelectedOutput!=null?T("readytest"):T("choose");
             SaveSettings();
             RefreshStatus();
         };
         try {
             string previous=Options.ShortcutTarget(startupPath);
             windowsStart.Checked=String.Equals(previous,Application.ExecutablePath,StringComparison.OrdinalIgnoreCase);
-            if(previous!=null && !windowsStart.Checked)note="Autostart zeigt auf eine andere Version. H\u00e4kchen setzen, um auf diese Version umzustellen.";
+            if(previous!=null && !windowsStart.Checked)note=T("oldstartup");
         }
-        catch {note="Windows-Autostart konnte nicht gelesen werden.";}
+        catch {note=T("readstartup");}
         windowsStart.CheckedChanged+=(s,e)=>ChangeStartup();
         runOnOpen.CheckedChanged+=(s,e)=>{SaveSettings();RefreshStatus();};
         minimizeToTray.CheckedChanged+=(s,e)=>SaveSettings();
-        Shown+=(s,e)=>{if(runOnOpen.Checked)Start();};
+        Shown+=(s,e)=>{if(runOnOpen.Checked)Start();if(ui.CheckUpdates)CheckForUpdate(true);};
 
-        start.Click+=(s,e)=>Start();stop.Click+=(s,e)=>Stop("Gestoppt.");
+        start.Click+=(s,e)=>Start();stop.Click+=(s,e)=>Stop(T("stopped"));
         test.Click+=(s,e)=>{if(!running)Pulse();};
-        timer.Interval=100;timer.Tick+=(s,e)=>Tick();
+        timer.Interval=100;timer.Tick+=(s,e)=>{Tick();CheckSystemTheme();};
         FormClosing+=(s,e)=>{timer.Stop();if(active!=null)active.Cancel();CloseMeter();SaveSettings();};
         FormClosed+=(s,e)=>tray.Visible=false;
         RefreshStatus();timer.Start();
+    }
+    string T(string key,params object[] args){return ui.T(key,args);}
+    void SetText(Control c,string value)
+    {
+        if(value.StartsWith("@",StringComparison.Ordinal)){c.Tag=value.Substring(1);c.Text=T((string)c.Tag);}
+        else c.Text=value;
+    }
+    void InitLanguages()
+    {
+        Label("@language",24,524,115,30);
+        languages.AccessibleName=T("language");languages.DropDownStyle=ComboBoxStyle.DropDownList;
+        languages.Items.AddRange(UserUi.Names);
+        languages.SelectedIndex=ui.Index;
+        Put(languages,140,522,230,30);
+        SetText(automaticUpdate,"@autoupdate");automaticUpdate.Checked=ui.CheckUpdates;
+        Put(automaticUpdate,24,556,540,28);
+        languages.SelectionChangeCommitted+=(s,e)=>{
+            int index=ui.Index;ui.Index=languages.SelectedIndex;
+            if(!SaveUi()){ui.Index=index;languages.SelectedIndex=index;return;}
+            note=T(running?(Auto?"monitoring":"continuouson"):"ready");
+            ApplyLanguage();RefreshStatus();
+        };
+        automaticUpdate.CheckedChanged+=(s,e)=>{
+            bool enabled=ui.CheckUpdates;ui.CheckUpdates=automaticUpdate.Checked;
+            if(!SaveUi()){ui.CheckUpdates=enabled;}
+        };
+        ApplyLanguage();
+    }
+    bool SaveUi()
+    {
+        try{ui.Save(settingsPath);return true;}
+        catch{ui.Dialog(this,T("language"),T("writesettings"));return false;}
+    }
+    void ApplyLanguage()
+    {
+        SuspendLayout();
+        try{
+            RightToLeft=ui.Rtl?RightToLeft.Yes:RightToLeft.No;RightToLeftLayout=ui.Rtl;
+            foreach(Control c in Controls)if(c.Tag is string)c.Text=T((string)c.Tag);
+            trayOpen.Text=T("show");trayExit.Text=T("exit");trayMenu.RightToLeft=RightToLeft;
+            output.AccessibleName=T("device");languages.AccessibleName=T("language");
+            themeSelect.AccessibleName=T("themeactive");themeRemove.AccessibleName=T("themeremove");
+            int selected=Math.Max(0,mode.SelectedIndex);
+            mode.Items.Clear();mode.Items.AddRange(new object[]{T("limited"),T("continuous")});mode.SelectedIndex=selected;
+            builtInThemes[0].Name=T("system");builtInThemes[1].Name=T("light");builtInThemes[2].Name=T("dark");
+            PopulateThemes();ApplyTheme(WindowsDark());
+            if(!running && active==null)RefreshOutputs();
+            if(inTray)UpdateTrayText();
+        }finally{ResumeLayout();}
+    }
+    internal static bool CheckLanguages()
+    {
+        if(!UserUi.Check())return false;
+        string dir=Path.Combine(Path.GetTempPath(),"Headset-Language-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string settings=Path.Combine(dir,"audio.txt");
+        try{
+            using(var f=new MainForm(settings,Path.Combine(dir,"startup.lnk"))){
+                if(f.ui.Index!=0 || f.ui.CheckUpdates || f.automaticUpdate.Checked || f.update.Text!="Auf Updates prüfen")return false;
+                for(int i=0;i<UserUi.Codes.Length;i++){
+                    f.ui.Index=i;f.ApplyLanguage();
+                    if(f.update.Text!=f.ui.T("update") || f.trayExit.Text!=f.ui.T("exit") ||
+                        f.themeImport.Text!=f.ui.T("themeimport") || f.mode.Items[0].ToString()!=f.ui.T("limited") ||
+                        f.RightToLeftLayout!=(i==5) || (f.RightToLeft==RightToLeft.Yes)!=(i==5))return false;
+                }
+                f.ui.Index=5;f.ui.CheckUpdates=true;f.ui.Save(settings);
+            }
+            var restored=UserUi.Read(settings);
+            return restored.Index==5 && restored.CheckUpdates && !File.Exists(settings);
+        }finally{string file=Path.Combine(dir,"ui-settings.txt");if(File.Exists(file))File.Delete(file);Directory.Delete(dir);}
     }
     PlaybackOutput SelectedOutput { get {return output.SelectedItem as PlaybackOutput;} }
     void RefreshOutputs()
@@ -249,9 +342,9 @@ internal sealed class MainForm : Form
         refreshingOutputs=true;
         output.BeginUpdate();
         try {
-            var devices=HeadsetMeter.Outputs();
+            var devices=HeadsetMeter.Outputs(i=>T("value",i));
             output.Items.Clear();
-            output.Items.Add(outputId.Length==0?"Gerät auswählen":"Gespeichertes Gerät nicht verbunden");
+            output.Items.Add(outputId.Length==0?T("choose"):T("missing"));
             output.SelectedIndex=0;
             foreach(var device in devices){
                 int index=output.Items.Add(device);
@@ -259,7 +352,7 @@ internal sealed class MainForm : Form
             }
         } catch {
             output.Items.Clear();
-            output.SelectedIndex=output.Items.Add("Wiedergabegeräte nicht verfügbar");
+            output.SelectedIndex=output.Items.Add(T("unavailable"));
         } finally {
             output.EndUpdate();
             refreshingOutputs=false;
@@ -287,7 +380,7 @@ internal sealed class MainForm : Form
     }
     void UpdateTrayText()
     {
-        string label=running?"Headset-Wachhalter: aktiv":"Headset-Wachhalter: gestoppt";
+        string label="Headset-Wachhalter: "+T(running?"active":"stopped").TrimEnd('.');
         if(tray.Text!=label)tray.Text=label;
     }
     protected override void Dispose(bool disposing)
@@ -318,7 +411,7 @@ internal sealed class MainForm : Form
             else {repeatMin.Value=min.Value;repeatSec.Value=sec.Value;}
             if(lines.Length>=10)minimizeToTray.Checked=lines[9]=="1";
             if(lines.Length>=11)outputId=lines[10];
-        } catch {note="Gespeicherte Einstellungen konnten nicht geladen werden.";}
+        } catch {note=T("readsettings");}
     }
     static decimal Half(decimal n){return Math.Round(n*2,0,MidpointRounding.AwayFromZero)/2;}
     static void ReadNumber(string value,NumericUpDown field)
@@ -335,7 +428,7 @@ internal sealed class MainForm : Form
             File.WriteAllLines(settingsPath,new[]{mode.SelectedIndex.ToString(inv),min.Value.ToString(inv),
                 sec.Value.ToString(inv),length.Value.ToString(inv),level.Value.ToString(inv),runOnOpen.Checked?"1":"0",
                 repeatMin.Value.ToString(inv),repeatSec.Value.ToString(inv),signals.Value.ToString(inv),minimizeToTray.Checked?"1":"0",outputId});
-        } catch {note="Einstellungen konnten nicht gespeichert werden.";RefreshStatus();}
+        } catch {note=T("writesettings");RefreshStatus();}
     }
     void ChangeStartup()
     {
@@ -345,7 +438,7 @@ internal sealed class MainForm : Form
         } catch {
             restoringStartup=true;
             try {windowsStart.Checked=!windowsStart.Checked;} finally {restoringStartup=false;}
-            note="Windows-Autostart konnte nicht ge\u00e4ndert werden.";RefreshStatus();
+            note=T("writestartup");RefreshStatus();
         }
     }
     internal static int CheckOptions()
@@ -382,7 +475,7 @@ internal sealed class MainForm : Form
                 f.Show();Application.DoEvents();
                 if(f.outputId.Length==0 || f.active!=null)return 26;
                 if(f.SelectedOutput==null){
-                    if(f.running || f.start.Enabled || f.test.Enabled || f.note!=Disconnected)return 45;
+                    if(f.running || f.start.Enabled || f.test.Enabled || f.note!=f.Disconnected)return 45;
                 } else if(!f.running)return 26;
                 f.WindowState=FormWindowState.Minimized;Application.DoEvents();
                 if(!f.Visible || !f.ShowInTaskbar || f.tray.Visible || f.inTray)return 33;
@@ -396,7 +489,7 @@ internal sealed class MainForm : Form
                 var wait=Stopwatch.StartNew();
                 while(!ticked && wait.ElapsedMilliseconds<2000){Thread.Sleep(10);Application.DoEvents();}
                 if(!ticked)return 35;
-                if(f.meter!=currentMeter || f.tray.Text!=(f.running?"Headset-Wachhalter: aktiv":"Headset-Wachhalter: gestoppt"))return 38;
+                if(f.meter!=currentMeter || f.tray.Text!="Headset-Wachhalter: "+f.T(f.running?"active":"stopped").TrimEnd('.'))return 38;
                 f.RestoreFromTray();Application.DoEvents();
                 if(!f.Visible)return 40;
                 if(!f.ShowInTaskbar)return 41;
@@ -414,7 +507,7 @@ internal sealed class MainForm : Form
             using(var f=new MainForm(settings,link)) {
                 f.Show();Application.DoEvents();
                 if(f.running || f.SelectedOutput!=null || f.start.Enabled || f.test.Enabled ||
-                    f.outputId!="unavailable-test-endpoint" || f.note!=Disconnected)return 45;
+                    f.outputId!="unavailable-test-endpoint" || f.note!=f.Disconnected)return 45;
                 f.runOnOpen.Checked=false;
                 f.Close();
             }
@@ -427,32 +520,32 @@ internal sealed class MainForm : Form
         } finally {File.Delete(link);File.Delete(settings);Directory.Delete(dir);}
     }
     static NumericUpDown Number(decimal lo,decimal hi,decimal v){return new NumericUpDown{Minimum=lo,Maximum=hi,Value=v,TextAlign=HorizontalAlignment.Right};}
-    Label Label(string t,int x,int y,int w,int h){var l=new Label{Text=t};Put(l,x,y,w,h);return l;}
+    Label Label(string t,int x,int y,int w,int h){var l=new Label{AutoEllipsis=true};SetText(l,t);Put(l,x,y,w,h);return l;}
     void Put(Control c,int x,int y,int w,int h){c.SetBounds(x,y,w,h);Controls.Add(c);}
-    void Button(Button b,string t,int x,int y,int w){b.Text=t;Put(b,x,y,w,35);}
+    void Button(Button b,string t,int x,int y,int w){SetText(b,t);Put(b,x,y,w,35);}
     void CloseMeter(){if(meter!=null){meter.Dispose();meter=null;}}
     void Start()
     {
         if(running || active!=null)return;
         RefreshOutputs();
         if(SelectedOutput==null){
-            note=outputId.Length==0?"Bitte zuerst ein Wiedergabegerät auswählen.":Disconnected;
+            note=outputId.Length==0?T("choose"):Disconnected;
             RefreshStatus();
             return;
         }
-        if(Auto && Gap<5000){note="Die Stille vor dem ersten Ton muss mindestens 5 Sekunden dauern.";RefreshStatus();return;}
-        if(Repeats && (RepeatGap<5000 || RepeatGap<=(long)(length.Value*1000))){note="Der Abstand zwischen T\u00f6nen muss mindestens 5 Sekunden betragen und l\u00e4nger als die Tondauer sein.";RefreshStatus();return;}
+        if(Auto && Gap<5000){note=T("shortsilence");RefreshStatus();return;}
+        if(Repeats && (RepeatGap<5000 || RepeatGap<=(long)(length.Value*1000))){note=T("shortgap");RefreshStatus();return;}
         try {
             meter=new HeadsetMeter(outputId,Auto);
             if(Auto)flow.Begin(clock.ElapsedMilliseconds,meter.Peak>0.0003f,Gap);
             running=true;
-            note=Auto?"Nach dem letzten Ton folgt der Nachlauf. Neuer Ton vom PC startet die Stillemessung neu.":"Dauerbetrieb ist aktiv.";
+            note=T(Auto?"monitoring":"continuouson");
             SaveSettings();
             if(!Auto)Pulse();
-        } catch {Stop("Das gewählte Wiedergabegerät konnte nicht geöffnet werden.");}
+        } catch {Stop(T("deviceerror"));}
         RefreshStatus();
     }
-    const string Disconnected="Wiedergabegerät getrennt. Neu verbinden und erneut Start drücken.";
+    string Disconnected {get {return T("disconnected");}}
     void Stop(string reason)
     {
         running=false;
@@ -487,12 +580,12 @@ internal sealed class MainForm : Form
         var token=new CancellationTokenSource();active=token;
         due=clock.ElapsedMilliseconds+RepeatGap;
         decimal s=length.Value,a=level.Value;
-        note="Spielt "+s.ToString("0.0")+" Sekunden bei "+a.ToString("0.00")+" %.";RefreshStatus();
+        note=T("playing",s.ToString("0.0",ui.Culture),a.ToString("0.00",ui.Culture));RefreshStatus();
         try {
             await Task.Run(()=>Audio.Play(endpoint,s,a,token.Token));
-            if(!token.IsCancellationRequested)note="Letztes Signal: "+DateTime.Now.ToString("HH:mm:ss")+".";
+            if(!token.IsCancellationRequested)note=T("last",DateTime.Now.ToString("HH:mm:ss",ui.Culture));
         } catch(OperationCanceledException) {}
-          catch(Exception ex){if(!token.IsCancellationRequested){Stop(ex.Message);RefreshOutputs();}}
+          catch(Exception){if(!token.IsCancellationRequested){Stop(T("deviceerror"));RefreshOutputs();}}
         finally {
             ignoreThrough=clock.ElapsedMilliseconds+400;active=null;token.Dispose();
             if(!IsDisposed && !Disposing)RefreshStatus();
@@ -508,34 +601,35 @@ internal sealed class MainForm : Form
         min.Enabled=sec.Enabled=signals.Enabled=editing && Auto;
         repeatMin.Enabled=repeatSec.Enabled=editing && Repeats;
         long now=clock.ElapsedMilliseconds;
-        if(!running)next.Text=active==null?"Aus":"Manueller Test";
-        else if(!Auto)next.Text="Dauerbetrieb · nächster Ton in "+TimeLeft(due-now);
+        if(!running)next.Text=T(active==null?"off":"manual");
+        else if(!Auto)next.Text=T("next",TimeLeft(due-now));
         else switch(flow.State){
-            case Cycle.Phase.Waiting:next.Text="Ton erkannt · warte auf Stille";break;
-            case Cycle.Phase.First:next.Text="1/2 · Überbrückungston in "+TimeLeft(flow.Due-now);break;
-            case Cycle.Phase.Repeat:next.Text="Ton "+(flow.Sent+1)+" von "+signals.Value+" in "+TimeLeft(flow.Due-now);break;
-            case Cycle.Phase.Second:next.Text="2/2 · Nachlauf "+TimeLeft(flow.Due-now)+" · kein weiterer Ton";break;
-            default:next.Text="Fertig · warte auf neuen Ton";break;
+            case Cycle.Phase.Waiting:next.Text=T("wait");break;
+            case Cycle.Phase.First:next.Text=T("first",TimeLeft(flow.Due-now));break;
+            case Cycle.Phase.Repeat:next.Text=T("repeat",flow.Sent+1,signals.Value,TimeLeft(flow.Due-now));break;
+            case Cycle.Phase.Second:next.Text=T("after",TimeLeft(flow.Due-now));break;
+            default:next.Text=T("done");break;
         }
         state.Text=note;
         if(inTray)UpdateTrayText();
     }
-    async void CheckForUpdate()
+    async void CheckForUpdate(bool automatic)
     {
-        update.Enabled=false;
+        if(checkingUpdates)return;
+        checkingUpdates=true;update.Enabled=false;
         try {
             Version latest=await Updates.Latest();
             if(IsDisposed || Disposing)return;
-            if(latest==null){MessageBox.Show(this,"Auf GitHub ist noch kein Release verf\u00fcgbar.","Updates");return;}
+            if(latest==null){if(!automatic)ui.Dialog(this,T("updates"),T("norelease"));return;}
             if(latest<=Updates.Current){
-                MessageBox.Show(this,"Du hast bereits die aktuelle Version ("+Updates.Current+").","Updates");return;
+                if(!automatic)ui.Dialog(this,T("updates"),T("uptodate",Updates.Current));return;
             }
-            if(MessageBox.Show(this,"Version "+latest+" ist verf\u00fcgbar. Download im Browser \u00f6ffnen?\n\nZum Aktualisieren das Tool beenden und die alte EXE am selben Ort ersetzen.","Update verf\u00fcgbar",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes){
+            if(ui.Dialog(this,T("updateavailable"),T("download",latest),true)==DialogResult.OK){
                 Process.Start(new ProcessStartInfo(Updates.DownloadUrl(latest)){UseShellExecute=true});
             }
         } catch {
-            if(!IsDisposed && !Disposing)MessageBox.Show(this,"GitHub konnte nicht gepr\u00fcft werden. Bitte sp\u00e4ter erneut versuchen.","Updates");
-        } finally {if(!IsDisposed && !Disposing)update.Enabled=true;}
+            if(!automatic && !IsDisposed && !Disposing)ui.Dialog(this,T("updates"),T("updateerror"));
+        } finally {checkingUpdates=false;if(!IsDisposed && !Disposing)update.Enabled=true;}
     }
     static string TimeLeft(long ms){long s=Math.Max(0,(ms+999)/1000);return String.Format("{0}:{1:00}",s/60,s%60);}
 }
@@ -618,7 +712,7 @@ internal sealed class HeadsetMeter : IDisposable
     {
         return (Enumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")));
     }
-    internal static List<PlaybackOutput> Outputs()
+    internal static List<PlaybackOutput> Outputs(Func<int,string> fallback=null)
     {
         var outputs=new List<PlaybackOutput>();
         var e=CreateEnumerator();
@@ -636,7 +730,7 @@ internal sealed class HeadsetMeter : IDisposable
                     Value v;p.GetValue(ref key,out v);
                     string name;
                     try {name=v.type==31?Marshal.PtrToStringUni(v.ptr):null;}finally{PropVariantClear(ref v);}
-                    outputs.Add(new PlaybackOutput(id,String.IsNullOrEmpty(name)?"Wiedergabegerät "+(i+1):name));
+                    outputs.Add(new PlaybackOutput(id,String.IsNullOrEmpty(name)?(fallback==null?"Wiedergabegerät "+(i+1):fallback((int)i+1)):name));
                 } finally {Release(p);Release(d);}
             }
         } finally {Release(list);Release(e);}

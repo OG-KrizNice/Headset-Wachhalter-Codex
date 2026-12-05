@@ -21,9 +21,20 @@ Die Tondauer ist von 0,5 bis 30 Sekunden in 0,5-Sekunden-Schritten einstellbar. 
 
 Mit **In den Infobereich minimieren** verschwindet das Fenster beim Minimieren aus der Taskleiste. Die Überwachung läuft weiter. Doppelklick auf das Headset-Symbol oder Rechtsklick und **Fenster anzeigen** holt es zurück. Das Symbol kann hinter dem Pfeil **^** neben der Uhr stehen. Das Fenster-X und **Beenden** im Symbolmenü beenden die App wie gewohnt.
 
+
+### Designs
+
+Unter **Design** zwischen System, Hell und Dunkel wechseln oder über **Design laden** eine gemeinsame Theme-JSON aus dem Design-Editor importieren. Der Import wird zur lokalen Sammlung hinzugefügt. Mit **×** das gewählte importierte Design entfernen; die Auswahl fällt auf System zurück. Windows-Wechsel im Systemmodus und optionale Kopfzeilenverläufe werden direkt angezeigt.
+
+Die lokale Design-Beta wird mit \`build.ps1 -ThemePreview -OutputDirectory dist\design-beta\` gebaut. Sie hat ein eigenes Profil, ändert den echten Windows-Autostart nicht und verwendet keine gespeicherten Einstellungen der installierten App. Die laufende stabile Version muss vor dem Start der Beta geschlossen werden. Der normale Build ohne -ThemePreview nutzt weiterhin das bestehende App-Profil.
+
+### Sprache
+
+Die Oberfläche ist auf Deutsch, Englisch, vereinfachtem Chinesisch, Hindi, Spanisch, Arabisch, Französisch, Bengalisch, Portugiesisch und Russisch verfügbar. Deutsch ist voreingestellt. Arabisch spiegelt die Oberfläche. Die Sprachwahl wird gespeichert.
+
 ### Updates
 
-**Auf Updates prüfen** fragt auf Klick den aktuellen stabilen GitHub-Release ab. Bei einer neueren Version öffnet die App den EXE-Download nach deiner Bestätigung im Browser. Beende danach die App und ersetze die alte EXE am selben Ort. Die App installiert und startet keine Downloads automatisch. Bei einem Wechsel von der alten Version 3 auf die erste öffentliche Version **Mit Windows starten** in der neuen App erneut anhaken, falls die vorhandene Verknüpfung noch auf Version 3 zeigt. Dabei wird dieselbe Verknüpfung aktualisiert, keine zweite hinzugefügt.
+**Auf Updates prüfen** fragt auf Klick den aktuellen stabilen GitHub-Release ab. Bei einer neueren Version öffnet die App den EXE-Download nach deiner Bestätigung im Browser. Beende danach die App und ersetze die alte EXE am selben Ort. Optional prüft **Beim Öffnen nach Updates suchen** beim Start und meldet neuere Versionen. Download und Installation bleiben manuell; die App installiert und startet keine Downloads automatisch. Bei einem Wechsel von der alten Version 3 auf die erste öffentliche Version **Mit Windows starten** in der neuen App erneut anhaken, falls die vorhandene Verknüpfung noch auf Version 3 zeigt. Dabei wird dieselbe Verknüpfung aktualisiert, keine zweite hinzugefügt.
 
 ### Selbst bauen
 
