@@ -16,7 +16,7 @@ internal sealed class SharedTheme
     internal static readonly string[] Keys={"background","surface","raised","line","primary","text","muted","focus","error","onPrimary","statusBar","onStatusBar","navigationBar","onNavigationBar"};
     static readonly string[] Light={"#f5f8f7","#f5f8f7","#e5eef7","#aab9c5","#1a684b","#172b25","#40586e","#1d4ed8","#a61b35","#ffffff","#f5f8f7","#172b25","#f5f8f7","#172b25"};
     static readonly string[] Dark={"#10151e","#18212e","#243143","#526179","#2563eb","#f1f5f9","#bac7d8","#fbbf24","#fda4af","#ffffff","#18212e","#f1f5f9","#18212e","#f1f5f9"};
-    internal string Name,Mode,Source;
+    internal string Name,Mode,Source,CatalogId;
     readonly Dictionary<string,Color>[] palettes={new Dictionary<string,Color>(),new Dictionary<string,Color>()};
     readonly HeaderGradient[] gradients=new HeaderGradient[2];
     internal static SharedTheme Standard(string mode,bool builtIn=true)
@@ -104,6 +104,30 @@ internal sealed class SharedTheme
         t.Name=name.Length>60?name.Substring(0,60):name;t.Source=json;
         return t;
     }
+    internal static SharedTheme[] ReadCatalog()
+    {
+        using(var stream=typeof(SharedTheme).Assembly.GetManifestResourceStream("Canva-Themes-Katalog.json"))
+        using(var reader=new StreamReader(stream,Encoding.UTF8)){
+            var serializer=new JavaScriptSerializer();
+            var catalog=Object(serializer.DeserializeObject(reader.ReadToEnd()));
+            var themes=(object[])Require(catalog,"themes");
+            var ids=new HashSet<string>(StringComparer.Ordinal);
+            var variants=new List<SharedTheme>();
+            foreach(var entry in themes){
+                var data=Object(entry);
+                var id=(string)Require(data,"id");
+                if(String.IsNullOrWhiteSpace(id) || !ids.Add(id))throw new FormatException("Ungültige Katalog-ID.");
+                string json=serializer.Serialize(data);
+                foreach(var mode in new[]{"light","dark"}){
+                    var theme=Parse(json,id);
+                    theme.CatalogId=id;
+                    theme.Mode=mode;
+                    variants.Add(theme);
+                }
+            }
+            return variants.ToArray();
+        }
+    }
     public override string ToString(){return Name;}
 }
 internal sealed class HeaderGradient
@@ -128,31 +152,35 @@ internal sealed class ThemeLibrary
 {
     internal readonly List<SharedTheme> Entries=new List<SharedTheme>();
     internal int Selected;
+    internal string CatalogId, CatalogMode;
     readonly string file;
     internal ThemeLibrary(string file){this.file=file;}
     internal sealed class Row { public string Name {get;set;} public string Json {get;set;} }
-    internal sealed class Data { public int Selected {get;set;} public Row[] Entries {get;set;} }
+    internal sealed class Data { public int Selected {get;set;} public string CatalogId {get;set;} public string CatalogMode {get;set;} public Row[] Entries {get;set;} }
     static JavaScriptSerializer Serializer(){return new JavaScriptSerializer{MaxJsonLength=1024*1024,RecursionLimit=24};}
     internal void Load()
     {
         if(!File.Exists(file))return;
         if(new FileInfo(file).Length>1024*1024)throw new FormatException("Designsammlung ist zu gross.");
         Data data=Serializer().Deserialize<Data>(File.ReadAllText(file));
-        if(data==null || data.Entries==null || data.Entries.Length>20 || data.Selected<0 || data.Selected>=3+data.Entries.Length)
+        if(data==null || data.Entries==null || data.Entries.Length>20)
             throw new FormatException("Ungueltige Designsammlung.");
         var parsed=new List<SharedTheme>();
         foreach(var row in data.Entries){
             if(row==null)throw new FormatException("Ungueltiger Designeintrag.");
             parsed.Add(SharedTheme.Parse(row.Json,row.Name));
         }
-        Entries.Clear();Entries.AddRange(parsed);Selected=data.Selected;
+        Entries.Clear();Entries.AddRange(parsed);
+        Selected=data.Selected>=0 && data.Selected<3+Entries.Count?data.Selected:0;
+        CatalogId=data.CatalogId;CatalogMode=data.CatalogMode;
+        if(!String.IsNullOrEmpty(CatalogId))Selected=0;
     }
     internal void Save()
     {
         string tmp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
         Directory.CreateDirectory(Path.GetDirectoryName(file));
         try{
-            var data=new Data{Selected=Selected,Entries=Entries.ConvertAll(t=>new Row{Name=t.Name,Json=t.Source}).ToArray()};
+            var data=new Data{Selected=Selected,CatalogId=CatalogId,CatalogMode=CatalogMode,Entries=Entries.ConvertAll(t=>new Row{Name=t.Name,Json=t.Source}).ToArray()};
             File.WriteAllText(tmp,Serializer().Serialize(data),new UTF8Encoding(false));
             if(File.Exists(file))File.Replace(tmp,file,null);
             else File.Move(tmp,file);
@@ -165,6 +193,7 @@ internal sealed partial class MainForm
     readonly Button themeImport=new Button(), themeRemove=new Button();
     readonly ThemeHeader themeHeader=new ThemeHeader();
     readonly SharedTheme[] builtInThemes={SharedTheme.Standard("system"),SharedTheme.Standard("light"),SharedTheme.Standard("dark")};
+    static readonly SharedTheme[] catalogThemes=SharedTheme.ReadCatalog();
     ThemeLibrary themeLibrary;
     Label themeHeading;
     bool rebuildingThemes, lastDark;
@@ -185,6 +214,12 @@ internal sealed partial class MainForm
         Put(themeHeader,0,0,595,54);themeHeader.SendToBack();
         Label("@design",24,485,115,30);
         themeSelect.DropDownStyle=ComboBoxStyle.DropDownList;themeSelect.AccessibleName=T("themeactive");
+        themeSelect.DropDownWidth=385;
+        themeSelect.FormattingEnabled=true;
+        themeSelect.Format+=(s,e)=>{
+            var item=(SharedTheme)e.ListItem;
+            if(item.CatalogId!=null)e.Value=item.Name+" · "+T(item.Mode);
+        };
         Put(themeSelect,140,483,230,30);
         Button(themeRemove,"\u00d7",380,480,40);themeRemove.AccessibleName=T("themeremove");
         Button(themeImport,"@themeimport",430,480,135);
@@ -196,8 +231,15 @@ internal sealed partial class MainForm
         themeRemove.Click+=(s,e)=>RemoveTheme();
         themeSelect.SelectedIndexChanged+=(s,e)=>{
             if(rebuildingThemes || themeSelect.SelectedIndex<0)return;
-            int old=themeLibrary.Selected;themeLibrary.Selected=themeSelect.SelectedIndex;
-            if(!SaveThemeLibrary()){themeLibrary.Selected=old;PopulateThemes();}
+            int old=themeLibrary.Selected;
+            string oldId=themeLibrary.CatalogId,oldMode=themeLibrary.CatalogMode;
+            var item=(SharedTheme)themeSelect.SelectedItem;
+            themeLibrary.CatalogId=item.CatalogId;themeLibrary.CatalogMode=item.CatalogId==null?null:item.Mode;
+            themeLibrary.Selected=item.CatalogId==null?themeSelect.SelectedIndex:0;
+            if(!SaveThemeLibrary()){
+                themeLibrary.Selected=old;themeLibrary.CatalogId=oldId;themeLibrary.CatalogMode=oldMode;
+                PopulateThemes();
+            }
             else ApplyTheme(WindowsDark());
         };
         foreach(Button button in new[]{start,stop,test,update,themeImport,themeRemove}){
@@ -212,7 +254,10 @@ internal sealed partial class MainForm
         try{
             themeSelect.Items.Clear();themeSelect.Items.AddRange(builtInThemes);
             foreach(var item in themeLibrary.Entries)themeSelect.Items.Add(item);
-            themeSelect.SelectedIndex=themeLibrary.Selected;
+            int catalogIndex=Array.FindIndex(catalogThemes,item=>item.CatalogId==themeLibrary.CatalogId && item.Mode==themeLibrary.CatalogMode);
+            int catalogStart=themeSelect.Items.Count;
+            themeSelect.Items.AddRange(catalogThemes);
+            themeSelect.SelectedIndex=catalogIndex<0?themeLibrary.Selected:catalogStart+catalogIndex;
         }finally{rebuildingThemes=false;}
     }
     bool SaveThemeLibrary()
@@ -231,8 +276,14 @@ internal sealed partial class MainForm
                 item=SharedTheme.Parse(File.ReadAllText(dialog.FileName,new UTF8Encoding(false,true)),Path.GetFileNameWithoutExtension(dialog.FileName));
             }catch(Exception){ui.Dialog(this,T("design"),T("themeinvalid"));return;}
             int old=themeLibrary.Selected;
+            string oldId=themeLibrary.CatalogId,oldMode=themeLibrary.CatalogMode;
             themeLibrary.Entries.Add(item);themeLibrary.Selected=2+themeLibrary.Entries.Count;
-            if(!SaveThemeLibrary()){themeLibrary.Entries.RemoveAt(themeLibrary.Entries.Count-1);themeLibrary.Selected=old;return;}
+            themeLibrary.CatalogId=themeLibrary.CatalogMode=null;
+            if(!SaveThemeLibrary()){
+                themeLibrary.Entries.RemoveAt(themeLibrary.Entries.Count-1);themeLibrary.Selected=old;
+                themeLibrary.CatalogId=oldId;themeLibrary.CatalogMode=oldMode;
+                return;
+            }
             PopulateThemes();ApplyTheme(WindowsDark());
         }
     }
@@ -295,6 +346,13 @@ internal sealed partial class MainForm
         Directory.CreateDirectory(dir);
         string file=Path.Combine(dir,"themes.json");
         try{
+            if(catalogThemes.Length!=90)return false;
+            for(int i=0;i<catalogThemes.Length;i+=2){
+                var lightVariant=catalogThemes[i];var darkVariant=catalogThemes[i+1];
+                if(lightVariant.CatalogId!=darkVariant.CatalogId || lightVariant.Name!=darkVariant.Name ||
+                   lightVariant.IsDark(true) || !darkVariant.IsDark(false) ||
+                   lightVariant.Colors(false)["background"]==darkVariant.Colors(true)["background"])return false;
+            }
             var system=SharedTheme.Standard("system");
             var fixedLight=SharedTheme.Standard("light");
             var fixedDark=SharedTheme.Standard("dark");
@@ -333,9 +391,21 @@ internal sealed partial class MainForm
                 form.themeRemove.PerformClick();
                 // Hidden-form buttons do not run PerformClick. Use the same handler directly for isolated tests.
                 if(form.themeLibrary.Selected!=0)form.RemoveTheme();
-                if(form.themeLibrary.Entries.Count!=0 || form.themeSelect.SelectedIndex!=0)return false;
+                if(form.themeLibrary.Entries.Count!=0 || form.themeSelect.SelectedIndex!=0 || form.themeSelect.Items.Count!=93)return false;
+                form.themeSelect.SelectedIndex=3;
+                if(form.BackColor!=catalogThemes[0].Colors(true)["background"] || form.themeRemove.Enabled)return false;
+                form.themeSelect.SelectedIndex=4;
+                if(form.BackColor!=catalogThemes[1].Colors(false)["background"])return false;
+            }
+            using(var form=new MainForm(Path.Combine(dir,"audio.txt"),Path.Combine(dir,"startup.lnk"))){
+                if(form.themeSelect.SelectedIndex!=4 || form.themeLibrary.CatalogId!=catalogThemes[1].CatalogId ||
+                   form.themeLibrary.CatalogMode!="dark")return false;
             }
             lib=new ThemeLibrary(file);lib.Load();
+            lib.CatalogId="removed-theme";lib.Save();
+            using(var form=new MainForm(Path.Combine(dir,"audio.txt"),Path.Combine(dir,"startup.lnk"))){
+                if(form.themeSelect.SelectedIndex!=0)return false;
+            }
             return lib.Selected==0 && lib.Entries.Count==0 && !File.Exists(Path.Combine(dir,"audio.txt")) && !File.Exists(Path.Combine(dir,"startup.lnk"));
         }finally{if(File.Exists(file))File.Delete(file);Directory.Delete(dir);}
     }
